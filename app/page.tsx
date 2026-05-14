@@ -48,6 +48,23 @@ function toCompactPostedLabel(postedAt: string) {
   return postedAt;
 }
 
+function toCompactPostedFromDate(postedAtDate?: string, fallbackPostedAt?: string) {
+  if (postedAtDate) {
+    const t = Date.parse(postedAtDate);
+    if (!Number.isNaN(t)) {
+      const diffMs = Math.max(0, Date.now() - t);
+      const minute = 60 * 1000;
+      const hour = 60 * minute;
+      const day = 24 * hour;
+      if (diffMs < minute) return "just now";
+      if (diffMs < hour) return `${Math.floor(diffMs / minute)}m ago`;
+      if (diffMs < day) return `${Math.floor(diffMs / hour)}h ago`;
+      return `${Math.floor(diffMs / day)}d ago`;
+    }
+  }
+  return toCompactPostedLabel(fallbackPostedAt || "");
+}
+
 function isTodayIso(value?: string) {
   if (!value) return false;
   const d = new Date(value);
@@ -250,7 +267,7 @@ export default function HomePage() {
               <article key={job.id} className={`jobCard ${selectedJob?.id === job.id ? "jobCardActive" : ""}`} onClick={() => { setSelectedJob(job); markRead(job.id); }}>
                 <h3>{job.title}</h3>
                 <div className="meta">{job.company} - {job.location}</div>
-                <div className="meta">Posted: {toCompactPostedLabel(job.postedAt)}</div>
+                <div className="meta">Posted: {toCompactPostedFromDate(job.postedAtDate, job.postedAt)}</div>
                 <div className="meta">{job.scrapedAt ? `Saved: ${new Date(job.scrapedAt).toLocaleString()}` : ""}</div>
                 {job.url ? <div className="meta"><a href={job.url} target="_blank" rel="noreferrer">Open job</a></div> : null}
                 <div className="tags">
@@ -272,7 +289,7 @@ export default function HomePage() {
               <>
                 {selectedJob.url ? <p><a className="openBtn" href={selectedJob.url} target="_blank" rel="noreferrer">Open job</a></p> : null}
                 <p className="meta">{selectedJob.company} - {selectedJob.location}</p>
-                <p className="meta">Posted: {toCompactPostedLabel(selectedJob.postedAt)} {selectedJob.salary ? `| ${selectedJob.salary}` : ""}</p>
+                <p className="meta">Posted: {toCompactPostedFromDate(selectedJob.postedAtDate, selectedJob.postedAt)} {selectedJob.salary ? `| ${selectedJob.salary}` : ""}</p>
                 <p className="meta">Type: {selectedJob.jobType || "Unknown"} | Remote: {selectedJob.remoteType}</p>
                 <p className="meta">Best Match: {selectedJob.bestMatchScore ?? 0}%</p>
                 <p className="meta">{selectedJob.stack ? `Stack: ${selectedJob.stack}` : "Stack: Not detected"}</p>
