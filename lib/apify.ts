@@ -11,16 +11,27 @@ type TokenStatus = {
   tokenPreview: string;
   isValid: boolean;
   username?: string;
-  monthlyUsageCreditsUsd?: number;
-  monthlyUsageLimitUsd?: number;
+  monthlyUsageCreditsUsd?: number | null;
+  monthlyUsageLimitUsd?: number | null;
+  monthlyRemainingCreditsUsd?: number | null;
   error?: string;
 };
 
 let tokenCursor = 0;
 
-async function getTokenPoolFromDb() {
+async function getTokenPoolFromDb(preferredTokenId?: string) {
   const dbTokens = await getStoredApifyTokens();
-  const all = dbTokens.map((x) => x.token.trim()).filter(Boolean);
+  let ordered = dbTokens;
+  if (preferredTokenId) {
+    const i = ordered.findIndex((x: any) => x.id === preferredTokenId);
+    if (i >= 0) {
+      // Explicit selected/preferred token flow: use this token only.
+      ordered = [ordered[i]];
+    } else {
+      ordered = [];
+    }
+  }
+  const all = ordered.map((x) => x.token.trim()).filter(Boolean);
   return Array.from(new Set(all));
 }
 
@@ -30,10 +41,19 @@ function tokenPreview(token: string) {
 }
 
 async function fetchTokenStatus(token: string): Promise<TokenStatus> {
+  const pickNum = (candidates: any[]) => {
+    for (const c of candidates) {
+      const n = Number(c);
+      if (Number.isFinite(n)) return n;
+    }
+    return null;
+  };
+
   try {
-    const [meRes, usageRes] = await Promise.all([
+    const [meRes, usageRes, limitsRes] = await Promise.all([
       fetch(`https://api.apify.com/v2/users/me?token=${token}`, { cache: "no-store" }),
-      fetch(`https://api.apify.com/v2/users/me/usage/monthly?token=${token}`, { cache: "no-store" })
+      fetch(`https://api.apify.com/v2/users/me/usage/monthly?token=${token}`, { cache: "no-store" }),
+      fetch(`https://api.apify.com/v2/users/me/limits?token=${token}`, { cache: "no-store" })
     ]);
 
     if (!meRes.ok) {
@@ -46,15 +66,47 @@ async function fetchTokenStatus(token: string): Promise<TokenStatus> {
 
     const meJson: any = await meRes.json();
     const usageJson: any = usageRes.ok ? await usageRes.json() : {};
+    const limitsJson: any = limitsRes.ok ? await limitsRes.json() : {};
     const me = meJson?.data || {};
     const usage = usageJson?.data || {};
+    const limits = limitsJson?.data || {};
+
+    const usedVal = pickNum([
+      me.monthlyUsageCreditsUsd,
+      usage.totalUsageCreditsUsdAfterVolumeDiscount,
+      usage.totalUsageCreditsUsd,
+      usage.totalUsageCreditsUsdBeforeVolumeDiscount
+    ]);
+
+    const limitVal = pickNum([
+      me.monthlyUsageLimitUsd,
+      me.limits?.maxMonthlyUsageUsd,
+      me.plan?.maxMonthlyUsageUsd,
+      limits.monthlyUsageLimitUsd,
+      limits.maxMonthlyUsageUsd
+    ]);
+
+    // Fallback: for some account types Apify may expose available balance but not explicit monthly limit.
+    const balanceVal = pickNum([
+      me.availableBalanceUsd,
+      me.balanceUsd,
+      me.accountBalanceUsd
+    ]);
+
+    const remainingVal = limitVal !== null && usedVal !== null
+      ? Math.max(0, limitVal - usedVal)
+      : balanceVal;
+    const totalVal = limitVal !== null
+      ? limitVal
+      : (usedVal !== null && remainingVal !== null ? usedVal + remainingVal : null);
 
     return {
       tokenPreview: tokenPreview(token),
       isValid: true,
       username: me.username || "",
-      monthlyUsageCreditsUsd: Number(me.monthlyUsageCreditsUsd ?? usage.totalUsageCreditsUsd ?? 0),
-      monthlyUsageLimitUsd: Number(me.monthlyUsageLimitUsd ?? 0)
+      monthlyUsageCreditsUsd: usedVal,
+      monthlyUsageLimitUsd: totalVal,
+      monthlyRemainingCreditsUsd: remainingVal
     };
   } catch (error: any) {
     return {
@@ -63,6 +115,10 @@ async function fetchTokenStatus(token: string): Promise<TokenStatus> {
       error: error?.message || "status check failed"
     };
   }
+}
+
+export async function getApifyTokenStatusForToken(token: string): Promise<TokenStatus> {
+  return fetchTokenStatus(token);
 }
 
 function isCreditOrLimitError(message: string) {
@@ -74,6 +130,20 @@ function isCreditOrLimitError(message: string) {
     x.includes("credit") ||
     x.includes("payment required") ||
     x.includes("quota")
+  );
+}
+
+function isRetryableTokenError(message: string) {
+  const x = message.toLowerCase();
+  return (
+    isCreditOrLimitError(message) ||
+    x.includes("(401)") ||
+    x.includes("(403)") ||
+    x.includes("(429)") ||
+    x.includes("forbidden") ||
+    x.includes("unauthorized") ||
+    x.includes("invalid token") ||
+    x.includes("token is not valid")
   );
 }
 
@@ -263,8 +333,9 @@ export async function scrapeIndeedJobs(input: {
   daysOld: number;
   remote: string;
   jobType: string;
+  tokenId?: string;
 }) {
-  const tokens = await getTokenPoolFromDb();
+  const tokens = await getTokenPoolFromDb(input.tokenId);
   const actorId = process.env.APIFY_ACTOR_ID || "misceres~indeed-scraper";
 
   if (tokens.length === 0) {
@@ -295,10 +366,10 @@ export async function scrapeIndeedJobs(input: {
     } catch (error: any) {
       lastError = error;
       const msg = error?.message || "";
-      if (!isCreditOrLimitError(msg)) {
+      if (!isRetryableTokenError(msg)) {
         throw error;
       }
-      // Try next token when this one is likely out of credits/limit.
+      // Try next token when this one is invalid, rate-limited or out of credits.
       continue;
     }
   }

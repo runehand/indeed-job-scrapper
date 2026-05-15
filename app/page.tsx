@@ -110,6 +110,8 @@ export default function HomePage() {
   const [maxItems, setMaxItems] = useState(1000);
   const [localSearch, setLocalSearch] = useState("");
   const [scrapeStatus, setScrapeStatus] = useState({ running: false, stage: "idle", message: "Idle", error: null as string | null });
+  const [loadingJobs, setLoadingJobs] = useState(true);
+  const [loadingMeta, setLoadingMeta] = useState(true);
   const [readIds, setReadIds] = useState<Record<string, boolean>>({});
   const [leftFilter, setLeftFilter] = useState("all");
 
@@ -121,6 +123,7 @@ export default function HomePage() {
   const selectedIndex = selectedJob ? visibleJobs.findIndex((x) => x.id === selectedJob.id) : -1;
 
   async function loadJobs() {
+    setLoadingJobs(true);
     const params = new URLSearchParams({ query: localSearch, remote, easyApply, stack, jobType });
     const res = await fetch(`/api/jobs?${params.toString()}`, { cache: "no-store" });
     const data = await res.json();
@@ -131,6 +134,7 @@ export default function HomePage() {
       const refreshed = nextJobs.find((x: Job) => x.id === selectedJob.id);
       if (refreshed) setSelectedJob(refreshed);
     }
+    setLoadingJobs(false);
   }
 
   async function loadScrapeStatus() {
@@ -140,9 +144,11 @@ export default function HomePage() {
   }
 
   async function loadMetaAndFilters() {
+    setLoadingMeta(true);
     const [metaRes, filterRes] = await Promise.all([fetch("/api/meta", { cache: "no-store" }), fetch("/api/filters", { cache: "no-store" })]);
     setMeta(await metaRes.json());
     setFilters(await filterRes.json());
+    setLoadingMeta(false);
   }
 
   async function handleScrape() {
@@ -212,7 +218,7 @@ export default function HomePage() {
           <div>
             <div className="title">Indeed Jobs Scraper</div>
             <div className="topStats">
-              <span className="miniChip">Updated {meta.lastUpdatedLabel}</span>
+              <span className="miniChip">Updated {loadingMeta ? "Loading..." : meta.lastUpdatedLabel}</span>
               <span className="miniChip">{scrapeStatus.message}{scrapeStatus.error ? ` (${scrapeStatus.error})` : ""}</span>
               <span className="miniChip">Items {visibleJobs.length}{selectedIndex >= 0 ? ` | Selected ${selectedIndex + 1}` : ""}</span>
             </div>
@@ -229,7 +235,7 @@ export default function HomePage() {
         <label>Remote Type
           <select value={remote} onChange={(e) => setRemote(e.target.value)}>
             <option value="remote">Remote only</option>
-            {filters.remoteTypes.map((x) => <option key={x} value={x}>{x}</option>)}
+            {loadingMeta ? <option value="remote">Loading...</option> : filters.remoteTypes.map((x) => <option key={x} value={x}>{x}</option>)}
           </select>
         </label>
         <label>Easy Apply
@@ -240,13 +246,13 @@ export default function HomePage() {
         <label>Tech Stack
           <select value={stack} onChange={(e) => setStack(e.target.value)}>
             <option value="all">All</option>
-            {filters.stacks.map((x) => <option key={x} value={x}>{x || "Unknown"}</option>)}
+            {loadingMeta ? <option value="all">Loading...</option> : filters.stacks.map((x) => <option key={x} value={x}>{x || "Unknown"}</option>)}
           </select>
         </label>
         <label>Job Type
           <select value={jobType} onChange={(e) => setJobType(e.target.value)}>
             <option value="all">All</option>
-            {filters.jobTypes.map((x) => <option key={x} value={x}>{x}</option>)}
+            {loadingMeta ? <option value="all">Loading...</option> : filters.jobTypes.map((x) => <option key={x} value={x}>{x}</option>)}
           </select>
         </label>
         <label>Days Old<input type="number" value={daysOld} onChange={(e) => setDaysOld(Number(e.target.value))} min={1} max={30} /></label>
@@ -262,7 +268,8 @@ export default function HomePage() {
             <button className={`chip ${leftFilter === "today" ? "chipActive" : ""}`} onClick={() => setLeftFilter("today")} type="button">Today</button>
           </div>
           <div className="jobsScroll">
-            {visibleJobs.length === 0 && <div className="meta">No jobs found yet. Adjust query/filters and run scrape.</div>}
+            {loadingJobs && <div className="meta">Loading jobs...</div>}
+            {!loadingJobs && visibleJobs.length === 0 && <div className="meta">No jobs found yet. Adjust query/filters and run scrape.</div>}
             {visibleJobs.map((job) => (
               <article key={job.id} className={`jobCard ${selectedJob?.id === job.id ? "jobCardActive" : ""}`} onClick={() => { setSelectedJob(job); markRead(job.id); }}>
                 <h3>{job.title}</h3>

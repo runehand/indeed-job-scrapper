@@ -14,6 +14,7 @@ export async function GET() {
       id: x.id,
       label: x.label,
       active: x.active,
+      selected: x.selected,
       tokenPreview: maskToken(x.token),
       createdAt: x.createdAt,
       updatedAt: x.updatedAt

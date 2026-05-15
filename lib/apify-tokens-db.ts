@@ -7,6 +7,7 @@ type TokenDoc = {
   token: string;
   label?: string;
   active: boolean;
+  selected?: boolean;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -29,25 +30,42 @@ async function getDb() {
 
 export async function getStoredApifyTokens() {
   const db = await getDb();
-  const docs = await db.collection<TokenDoc>("apify_tokens").find({ active: true }).sort({ updatedAt: -1 }).toArray();
+  const docs = await db.collection<TokenDoc>("apify_tokens").find({ active: true }).sort({ selected: -1, updatedAt: -1 }).toArray();
   return docs.map((x) => ({
     id: String(x._id),
     token: x.token,
     label: x.label || "",
     active: x.active,
+    selected: Boolean(x.selected),
     createdAt: x.createdAt,
     updatedAt: x.updatedAt
   }));
 }
 
+export async function getSelectedApifyToken() {
+  const db = await getDb();
+  const row = await db.collection<TokenDoc>("apify_tokens").findOne({ selected: true, active: true });
+  if (!row) return null;
+  return {
+    id: String(row._id),
+    token: row.token,
+    label: row.label || "",
+    active: row.active,
+    selected: Boolean(row.selected),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt
+  };
+}
+
 export async function getAllStoredApifyTokens() {
   const db = await getDb();
-  const docs = await db.collection<TokenDoc>("apify_tokens").find({}).sort({ updatedAt: -1 }).toArray();
+  const docs = await db.collection<TokenDoc>("apify_tokens").find({}).sort({ selected: -1, updatedAt: -1 }).toArray();
   return docs.map((x) => ({
     id: String(x._id),
     token: x.token,
     label: x.label || "",
     active: x.active,
+    selected: Boolean(x.selected),
     createdAt: x.createdAt,
     updatedAt: x.updatedAt
   }));
@@ -60,6 +78,7 @@ export async function createApifyToken(input: { token: string; label?: string })
     token: input.token.trim(),
     label: (input.label || "").trim(),
     active: true,
+    selected: false,
     createdAt: now,
     updatedAt: now
   };
@@ -71,12 +90,21 @@ export async function updateApifyToken(id: string, input: { label?: string; acti
   const db = await getDb();
   const update: any = { updatedAt: new Date() };
   if (typeof input.label === "string") update.label = input.label.trim();
-  if (typeof input.active === "boolean") update.active = input.active;
+  if (typeof input.active === "boolean") {
+    update.active = input.active;
+    if (!input.active) update.selected = false;
+  }
   await db.collection<TokenDoc>("apify_tokens").updateOne({ _id: new ObjectId(id) }, { $set: update });
+}
+
+export async function setSelectedApifyToken(id: string) {
+  const db = await getDb();
+  const now = new Date();
+  await db.collection<TokenDoc>("apify_tokens").updateMany({}, { $set: { selected: false, updatedAt: now } });
+  await db.collection<TokenDoc>("apify_tokens").updateOne({ _id: new ObjectId(id), active: true }, { $set: { selected: true, updatedAt: now } });
 }
 
 export async function deleteApifyToken(id: string) {
   const db = await getDb();
   await db.collection<TokenDoc>("apify_tokens").deleteOne({ _id: new ObjectId(id) });
 }
-

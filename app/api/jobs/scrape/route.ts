@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { scrapeIndeedJobs } from "@/lib/apify";
+import { getSelectedApifyToken } from "@/lib/apify-tokens-db";
 import { upsertJobs } from "@/lib/db";
 import { setScrapeState } from "@/lib/scrape-status";
 
@@ -18,6 +19,10 @@ export async function POST(req: Request) {
   });
   try {
     const body = await req.json();
+    const selectedToken = await getSelectedApifyToken();
+    if (!selectedToken) {
+      throw new Error("No selected active token. Go to /tokens and select one token.");
+    }
     setScrapeState({
       stage: "fetching",
       message: "Fetching jobs from Apify..."
@@ -28,7 +33,8 @@ export async function POST(req: Request) {
       maxItems: Number(body.maxItems || 1000),
       daysOld: Number(body.daysOld || 7),
       remote: "remote",
-      jobType: body.jobType || "all"
+      jobType: body.jobType || "all",
+      tokenId: selectedToken.id
     });
 
     setScrapeState({
